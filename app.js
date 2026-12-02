@@ -23,7 +23,7 @@ const DEFAULTS = {
 let settings = Object.assign({}, DEFAULTS, LS.get(KEY.settings, {}));
 const saveSettings = () => LS.set(KEY.settings, settings);
 
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 
 /* ---------- Fehleranzeige (sichtbar auf dem Gerät) ---------- */
 function reportError(err, where) {
@@ -198,12 +198,12 @@ function remaining(p, includeCurrent = false) {
   return r;
 }
 
-function x01Dart(v, m) {
+function x01Dart(v, m, auto = false) {
   if (game.finished) return;
   const c = game.cur;
-  snapshot();
+  if (!auto) snapshot();
   const rem = c.startRem - c.darts.reduce((a, d) => a + d.s, 0);
-  if (game.dout && ((rem <= 40 && rem % 2 === 0) || rem === 50)) c.att++;
+  if (!auto && game.dout && ((rem <= 40 && rem % 2 === 0) || rem === 50)) c.att++; // aufgefüllte Pfeile zählen nicht als Doppelversuch
   let s = v * m;
   if (!c.opened) { if (m === 2 && v > 0) c.opened = true; else s = 0; }
   c.darts.push({ v, m, s });
@@ -283,10 +283,10 @@ function legWon(p, info) {
 }
 
 /* ----- Cricket ----- */
-function crDart(v, m) {
+function crDart(v, m, auto = false) {
   if (game.finished) return;
   const c = game.cur, leg = curLeg(), p = c.p;
-  snapshot();
+  if (!auto) snapshot();
   let marks = 0, gained = 0;
   if (v && CR_TARGETS.includes(v)) {
     for (let i = 0; i < m; i++) {
@@ -319,10 +319,13 @@ function crCheckWin(p) {
   if (!others.length) return true;
   return game.cut ? leg.pts[p] <= Math.min(...others) : leg.pts[p] >= Math.max(...others);
 }
-function crEndTurnEarly() { // "Weiter" – restliche Pfeile als Miss
-  if (game.finished) return;
-  while (game.cur && game.cur.darts.length < 3 && !game.finished) {
-    if (game.type === 'cricket') crDart(0, 1); else x01Dart(0, 1);
+function crEndTurnEarly() { // "Weiter" – restliche Pfeile dieser Aufnahme als Miss
+  if (game.finished || !game.cur) return;
+  const c = game.cur; // nur DIESE Aufnahme auffüllen – danach beginnt eine neue (sonst Endlosschleife)
+  snapshot();         // ein Undo macht das komplette "Weiter" rückgängig
+  let guard = 3;
+  while (game.cur === c && c.darts.length < 3 && !game.finished && guard-- > 0) {
+    if (game.type === 'cricket') crDart(0, 1, true); else x01Dart(0, 1, true);
   }
 }
 
