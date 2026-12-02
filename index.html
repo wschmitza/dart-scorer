@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Dart Scorer</title>
+  <meta name="description" content="Dart Scorer für 501, 301 und Cricket – bis 4 Spieler, Checkout-Vorschläge, Statistiken.">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Darts">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- ============ HOME / SETUP ============ -->
+  <section id="screen-home" class="screen active">
+    <header class="topbar">
+      <h1 class="brand"><span class="brand-dot"></span>Dart Scorer</h1>
+      <div class="topbar-actions">
+        <button class="icon-btn" data-action="open-stats" aria-label="Statistik">📊</button>
+        <button class="icon-btn" data-action="cycle-theme" aria-label="Design umschalten" id="theme-btn">🌓</button>
+      </div>
+    </header>
+
+    <main class="scroll">
+      <div id="resume-box" class="card resume hidden">
+        <div>
+          <div class="muted small">Laufendes Spiel</div>
+          <div id="resume-text" class="strong"></div>
+        </div>
+        <button class="btn primary" data-action="resume">Fortsetzen</button>
+      </div>
+
+      <div class="card">
+        <div class="label">Spiel</div>
+        <div class="seg" id="seg-game">
+          <button data-game="501">501</button>
+          <button data-game="301">301</button>
+          <button data-game="cricket">Cricket</button>
+        </div>
+
+        <div id="opts-x01">
+          <div class="row-opt">
+            <span>Double Out</span>
+            <label class="switch"><input type="checkbox" id="opt-dout"><span></span></label>
+          </div>
+          <div class="row-opt">
+            <span>Double In</span>
+            <label class="switch"><input type="checkbox" id="opt-din"><span></span></label>
+          </div>
+          <div class="row-opt">
+            <span>Eingabe</span>
+            <div class="seg seg-sm" id="seg-input">
+              <button data-input="dart">Pfeil</button>
+              <button data-input="total">Summe</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="opts-cricket" class="hidden">
+          <div class="row-opt">
+            <span>Cut-Throat</span>
+            <label class="switch"><input type="checkbox" id="opt-cut"><span></span></label>
+          </div>
+        </div>
+
+        <div class="row-opt">
+          <span>Legs zum Sieg</span>
+          <div class="stepper">
+            <button data-action="legs-minus" aria-label="weniger">−</button>
+            <output id="legs-val">1</output>
+            <button data-action="legs-plus" aria-label="mehr">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="label">Spieler <span class="muted">(1–4, Reihenfolge = Wurfreihenfolge)</span></div>
+        <div id="player-list"></div>
+        <button class="btn ghost full" data-action="add-player" id="add-player-btn">＋ Spieler hinzufügen</button>
+        <div id="known-players" class="chips"></div>
+      </div>
+    </main>
+
+    <footer class="bottombar">
+      <button class="btn primary big full" data-action="start">Spiel starten</button>
+    </footer>
+  </section>
+
+  <!-- ============ GAME ============ -->
+  <section id="screen-game" class="screen">
+    <header class="topbar compact">
+      <button class="icon-btn" data-action="game-menu" aria-label="Menü">☰</button>
+      <div id="game-title" class="game-title"></div>
+      <button class="icon-btn" data-action="undo" aria-label="Rückgängig">↶</button>
+    </header>
+    <div id="scoreboard"></div>
+    <div id="turnbar"></div>
+    <div id="keypad"></div>
+  </section>
+
+  <!-- ============ STATS ============ -->
+  <section id="screen-stats" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" data-action="back-home" aria-label="Zurück">‹</button>
+      <h1 class="brand">Statistik</h1>
+      <button class="icon-btn" data-action="reset-stats" aria-label="Statistik löschen">🗑</button>
+    </header>
+    <main class="scroll">
+      <div class="seg" id="seg-stats">
+        <button data-stats="x01">501 / 301</button>
+        <button data-stats="cricket">Cricket</button>
+        <button data-stats="history">Verlauf</button>
+      </div>
+      <div id="stats-body"></div>
+    </main>
+  </section>
+
+  <!-- ============ MODAL ============ -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="sheet" id="modal-sheet"></div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
