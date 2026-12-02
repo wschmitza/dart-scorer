@@ -37,10 +37,16 @@
 
       <div class="card">
         <div class="label">Spiel</div>
-        <div class="seg" id="seg-game">
+        <div class="seg seg-grid" id="seg-game">
           <button data-game="501">501</button>
           <button data-game="301">301</button>
           <button data-game="cricket">Cricket</button>
+        </div>
+        <div class="label small muted" style="margin:4px 0 6px">Training</div>
+        <div class="seg seg-grid" id="seg-game-train">
+          <button data-game="atc">Clock</button>
+          <button data-game="shanghai">Shanghai</button>
+          <button data-game="bobs">Bob's 27</button>
         </div>
 
         <div id="opts-x01">
@@ -68,7 +74,28 @@
           </div>
         </div>
 
-        <div class="row-opt">
+        <div id="opts-atc" class="hidden">
+          <p class="opt-help">Around the Clock: 1 bis 20, dann Bull – der Reihe nach treffen. Wer zuerst durch ist, gewinnt.</p>
+          <div class="row-opt">
+            <span>Double/Triple springt 2/3 Felder</span>
+            <label class="switch"><input type="checkbox" id="opt-atcskip"><span></span></label>
+          </div>
+        </div>
+        <div id="opts-shanghai" class="hidden">
+          <p class="opt-help">Shanghai: Runde n zählt nur Feld n (Single/Double/Triple). Single + Double + Triple in einer Aufnahme = Shanghai = sofortiger Sieg. Sonst gewinnt die höchste Punktzahl.</p>
+          <div class="row-opt">
+            <span>Runden</span>
+            <div class="seg seg-sm" id="seg-rounds">
+              <button data-rounds="7">1–7</button>
+              <button data-rounds="20">1–20</button>
+            </div>
+          </div>
+        </div>
+        <div id="opts-bobs" class="hidden">
+          <p class="opt-help">Bob's 27 (Doppel-Training): Start mit 27 Punkten. Runde n: 3 Pfeile auf Doppel n (am Ende Bull). Jeder Treffer bringt den Doppelwert, kein Treffer kostet ihn. Unter 1 Punkt = ausgeschieden.</p>
+        </div>
+
+        <div class="row-opt" id="row-legs">
           <span>Legs zum Sieg</span>
           <div class="stepper">
             <button data-action="legs-minus" aria-label="weniger">−</button>
@@ -113,8 +140,9 @@
     </header>
     <main class="scroll">
       <div class="seg" id="seg-stats">
-        <button data-stats="x01">501 / 301</button>
+        <button data-stats="x01">X01</button>
         <button data-stats="cricket">Cricket</button>
+        <button data-stats="training">Training</button>
         <button data-stats="history">Verlauf</button>
       </div>
       <div id="stats-body"></div>
@@ -127,6 +155,9 @@
   </div>
   <div id="toast" class="toast"></div>
 
+  <input type="file" id="import-file" accept="application/json,.json" class="visually-hidden">
+  <script src="charts.js"></script>
+  <script src="training.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

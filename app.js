@@ -18,12 +18,12 @@ const KEY = { settings: 'ds.settings', game: 'ds.game', undo: 'ds.undo', stats: 
 
 const DEFAULTS = {
   theme: 'auto', game: '501', doubleOut: true, doubleIn: false, inputMode: 'dart',
-  cutThroat: false, legs: 1, players: ['Spieler 1', 'Spieler 2'],
+  cutThroat: false, legs: 1, players: ['Spieler 1', 'Spieler 2'], atcSkip: false, shanghaiRounds: 7,
 };
 let settings = Object.assign({}, DEFAULTS, LS.get(KEY.settings, {}));
 const saveSettings = () => LS.set(KEY.settings, settings);
 
-const APP_VERSION = '1.3';
+const APP_VERSION = '2.0';
 
 /* ---------- Fehleranzeige (sichtbar auf dem Gerät) ---------- */
 function reportError(err, where) {
@@ -151,13 +151,15 @@ const CR_TARGETS = [20, 19, 18, 17, 16, 15, 25];
 function newGame() {
   const players = settings.players.map((n) => n.trim()).filter(Boolean).slice(0, 4);
   const isCricket = settings.game === 'cricket';
+  const train = isTraining(settings.game);
   game = {
     id: Date.now(),
-    type: isCricket ? 'cricket' : 'x01',
-    start: isCricket ? 0 : Number(settings.game),
+    type: train ? settings.game : isCricket ? 'cricket' : 'x01',
+    start: isCricket || train ? 0 : Number(settings.game),
+    atcSkip: settings.atcSkip, rounds: settings.shanghaiRounds,
     dout: settings.doubleOut, din: settings.doubleIn,
     cut: settings.cutThroat,
-    legsToWin: settings.legs,
+    legsToWin: train ? 1 : settings.legs,
     inputMode: settings.inputMode,
     players,
     legsWon: players.map(() => 0),
@@ -175,6 +177,7 @@ function startLeg(starter) {
     leg.marks = game.players.map(() => Object.fromEntries(CR_TARGETS.map((t) => [t, 0])));
     leg.pts = game.players.map(() => 0);
   }
+  if (isTraining(game.type)) tInitLeg(leg);
   game.legs.push(leg);
   beginTurn(starter);
 }
@@ -325,7 +328,7 @@ function crEndTurnEarly() { // "Weiter" – restliche Pfeile dieser Aufnahme als
   snapshot();         // ein Undo macht das komplette "Weiter" rückgängig
   let guard = 3;
   while (game.cur === c && c.darts.length < 3 && !game.finished && guard-- > 0) {
-    if (game.type === 'cricket') crDart(0, 1, true); else x01Dart(0, 1, true);
+    if (isTraining(game.type)) tDart(0, true); else if (game.type === 'cricket') crDart(0, 1, true); else x01Dart(0, 1, true);
   }
 }
 
@@ -337,6 +340,7 @@ function emptyCr() { return { games: 0, wins: 0, legs: 0, legsWon: 0, marks: 0, 
 
 /** Kennzahlen eines Spielers aus einem Spiel (live oder abgeschlossen). */
 function gameStatsFor(g, p) {
+  if (isTraining(g.type)) return tStatsFor(g, p);
   if (g.type === 'x01') {
     const s = emptyX01();
     for (const leg of g.legs) {
@@ -381,23 +385,27 @@ function commitStats() {
   game.players.forEach((name, p) => {
     const gs = gameStatsFor(game, p);
     const rec = (all[name] = all[name] || {});
-    const tgt = (rec[kind] = Object.assign(kind === 'x01' ? emptyX01() : emptyCr(), rec[kind] || {}));
-    tgt.games++;
-    if (game.winner === p) tgt.wins++;
-    for (const k of Object.keys(gs)) {
-      if (['games', 'wins'].includes(k)) continue;
-      if (['high', 'hiCo', 'best'].includes(k)) tgt[k] = Math.max(tgt[k], gs[k]);
-      else if (k === 'bestLeg') { if (gs[k] && (!tgt[k] || gs[k] < tgt[k])) tgt[k] = gs[k]; }
+    const tpl = kind === 'x01' ? emptyX01() : kind === 'cricket' ? emptyCr() : emptyTraining(kind);
+    const keys = Object.keys(tpl);
+    const tgt = (rec[kind] = Object.assign(tpl, rec[kind] || {}));
+    const first = tgt.games === 0;
+    for (const k of keys) {
+      if (k === 'games' || k === 'wins' || gs[k] === undefined) continue;
+      if (['high', 'hiCo', 'best'].includes(k)) tgt[k] = first ? gs[k] : Math.max(tgt[k], gs[k]);
+      else if (k === 'bestLeg' || k === 'bestDarts') { if (gs[k] && (!tgt[k] || gs[k] < tgt[k])) tgt[k] = gs[k]; }
       else tgt[k] += gs[k];
     }
+    tgt.games++;
+    if (game.winner === p && !game.tie) tgt.wins++;
   });
   LS.set(KEY.stats, all);
   const hist = LS.get(KEY.history, []);
   hist.unshift({
     date: Date.now(), type: kind, label: gameLabel(), players: game.players,
-    winner: game.winner, legsWon: game.legsWon,
+    winner: game.tie ? -1 : game.winner, legsWon: game.legsWon,
     summary: game.players.map((_, p) => {
       const s = gameStatsFor(game, p);
+      if (isTraining(kind)) return tSummary(game, p);
       return kind === 'x01' ? { avg: s.darts ? (s.points / s.darts) * 3 : 0 } : { mpr: s.rounds ? s.marks / s.rounds : 0 };
     }),
   });
@@ -414,7 +422,7 @@ function show(id) {
 
 let toastTimer;
 let flash = null; // Meldung im Spielbildschirm (inline, kein Overlay)
-function renderTurnbar() { if (!game) return; if (game.type === 'x01') renderX01Turn(); else renderCrTurn(); }
+function renderTurnbar() { if (!game) return; if (isTraining(game.type)) renderTTurn(); else if (game.type === 'x01') renderX01Turn(); else renderCrTurn(); }
 function toast(msg, kind = '', ms = 1400) {
   if (game && $('#screen-game').classList.contains('active')) {
     const f = (flash = { msg, kind });
@@ -463,15 +471,25 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
    UI – Setup
    ========================================================= */
 function gameLabel(g = game) {
+  if (g.type === 'atc') return 'Around the Clock' + (g.atcSkip ? ' (D/T springen)' : '');
+  if (g.type === 'shanghai') return 'Shanghai 1–' + g.rounds;
+  if (g.type === 'bobs') return "Bob's 27";
   if (g.type === 'cricket') return 'Cricket' + (g.cut ? ' Cut-Throat' : '');
   return g.start + (g.din ? ' DI' : '') + (g.dout ? ' DO' : ' SO');
 }
 
 function renderHome() {
-  $$('#seg-game button').forEach((b) => b.classList.toggle('on', b.dataset.game === settings.game));
+  $$('[data-game]').forEach((b) => b.classList.toggle('on', b.dataset.game === settings.game));
   $$('#seg-input button').forEach((b) => b.classList.toggle('on', b.dataset.input === settings.inputMode));
-  $('#opts-x01').classList.toggle('hidden', settings.game === 'cricket');
-  $('#opts-cricket').classList.toggle('hidden', settings.game !== 'cricket');
+  const g = settings.game;
+  $('#opts-x01').classList.toggle('hidden', g !== '501' && g !== '301');
+  $('#opts-cricket').classList.toggle('hidden', g !== 'cricket');
+  $('#opts-atc').classList.toggle('hidden', g !== 'atc');
+  $('#opts-shanghai').classList.toggle('hidden', g !== 'shanghai');
+  $('#opts-bobs').classList.toggle('hidden', g !== 'bobs');
+  $('#row-legs').classList.toggle('hidden', isTraining(g));
+  $('#opt-atcskip').checked = settings.atcSkip;
+  $$('#seg-rounds button').forEach((b) => b.classList.toggle('on', Number(b.dataset.rounds) === settings.shanghaiRounds));
   $('#opt-dout').checked = settings.doubleOut;
   $('#opt-din').checked = settings.doubleIn;
   $('#opt-cut').checked = settings.cutThroat;
@@ -506,8 +524,10 @@ function renderHome() {
 function renderGame() {
   if (!game) return;
   const legNo = game.legs.length;
-  $('#game-title').innerHTML = `${esc(gameLabel())}<br><span class="muted">Leg ${legNo} · First to ${game.legsToWin}</span>`;
-  if (game.type === 'x01') { renderX01Board(); renderX01Turn(); renderX01Keypad(); }
+  const sub = isTraining(game.type) ? 'Training' : `Leg ${legNo} · First to ${game.legsToWin}`;
+  $('#game-title').innerHTML = `${esc(gameLabel())}<br><span class="muted">${sub}</span>`;
+  if (isTraining(game.type)) renderTraining();
+  else if (game.type === 'x01') { renderX01Board(); renderX01Turn(); renderX01Keypad(); }
   else { renderCrBoard(); renderCrTurn(); renderCrKeypad(); }
 }
 
@@ -673,16 +693,17 @@ function showWinner() {
   if (!game || !game.finished) return;
   const w = game.winner;
   const x = game.type === 'x01';
-  const rows = game.players.map((name, p) => {
+  const tr = isTraining(game.type);
+  const rows = tr ? '' : game.players.map((name, p) => {
     const s = gameStatsFor(game, p);
     return x
       ? `<tr><td>${p === w ? '🏆 ' : ''}${esc(name)}</td><td>${game.legsWon[p]}</td><td>${fmt(s.darts ? (s.points / s.darts) * 3 : NaN)}</td><td>${fmt(s.f9d ? (s.f9p / s.f9d) * 3 : NaN)}</td><td>${s.high}</td><td>${s.hiCo || '–'}</td><td>${s.att ? Math.round((s.hit / s.att) * 100) + '%' : '–'}</td></tr>`
       : `<tr><td>${p === w ? '🏆 ' : ''}${esc(name)}</td><td>${game.legsWon[p]}</td><td>${fmt(s.rounds ? s.marks / s.rounds : NaN, 2)}</td><td>${s.marks}</td><td>${s.best}</td></tr>`;
   }).join('');
   const head = x ? '<th>Spieler</th><th>Legs</th><th>Ø</th><th>F9</th><th>High</th><th>CO</th><th>D%</th>' : '<th>Spieler</th><th>Legs</th><th>MPR</th><th>Marks</th><th>Best</th>';
-  openModal(`<div class="winner"><div class="trophy">🏆</div><h2>${esc(game.players[w])} gewinnt!</h2><p>${esc(gameLabel())}</p></div>
-    <table class="tbl"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="btns"><button class="btn primary big" data-a="rematch">Revanche</button>
+  openModal(`<div class="winner"><div class="trophy">${game.tie ? '🤝' : game.type === 'bobs' && game.players.length === 1 && curLeg().out[0] ? '🎯' : '🏆'}</div><h2>${game.tie ? 'Unentschieden!' : game.players.length === 1 ? (game.type === 'bobs' && curLeg().out[0] ? 'Ausgeschieden in Runde ' + curLeg().turns.length : game.type === 'bobs' ? 'Durchgespielt! ' + curLeg().pts[0] + ' Punkte' : 'Geschafft!') : esc(game.players[w]) + ' gewinnt!'}</h2><p>${esc(gameLabel())}</p></div>
+    ${tr ? tTable(game) : `<table class="tbl"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`}
+    <div class="btns"><button class="btn primary big" data-a="rematch">${tr ? 'Nochmal' : 'Revanche'}</button>
     <div class="btns row" style="margin-top:0"><button class="btn" data-a="home">Neues Spiel</button><button class="btn" data-a="stats">Statistik</button></div>
     <button class="btn" data-a="close">Schließen</button></div>`);
   $$('#modal-sheet [data-a]').forEach((b) => (b.onclick = () => {
@@ -696,9 +717,11 @@ function showWinner() {
 
 function rematch() {
   // gleiche Einstellungen, Reihenfolge rotiert
-  settings.game = game.type === 'cricket' ? 'cricket' : String(game.start);
+  settings.game = game.type === 'x01' ? String(game.start) : game.type;
+  if (isTraining(game.type)) { settings.atcSkip = game.atcSkip; settings.shanghaiRounds = game.rounds; }
   settings.doubleOut = game.dout; settings.doubleIn = game.din; settings.cutThroat = game.cut;
-  settings.legs = game.legsToWin; settings.inputMode = game.inputMode;
+  if (!isTraining(game.type)) settings.legs = game.legsToWin;
+  settings.inputMode = game.inputMode;
   settings.players = [...game.players.slice(1), game.players[0]];
   saveSettings();
   newGame(); renderGame(); show('game');
@@ -733,6 +756,11 @@ function gameMenu() {
 }
 
 function liveStats() {
+  if (isTraining(game.type)) {
+    openModal(`<h2>Live-Statistik</h2><p>${esc(gameLabel())}</p>${tTable(game)}<div class="btns"><button class="btn" data-close>Schließen</button></div>`);
+    $('#modal-sheet [data-close]').onclick = closeModal;
+    return;
+  }
   const x = game.type === 'x01';
   const rows = game.players.map((name, p) => {
     const s = gameStatsFor(game, p);
@@ -769,19 +797,24 @@ function renderStats() {
   $$('#seg-stats button').forEach((b) => b.classList.toggle('on', b.dataset.stats === statsTab));
   const all = LS.get(KEY.stats, {});
   const body = $('#stats-body');
+  const dataCard = `<div class="stat-card data-card"><h3>Datensicherung</h3>
+    <p class="note" style="margin:0 0 10px">Statistiken und Verlauf als Datei sichern (z. B. in „Dateien“ oder iCloud) und bei Bedarf wiederherstellen.</p>
+    <div class="btns row"><button class="btn" data-action="export">⬆︎ Sichern</button><label class="btn" for="import-file">⬇︎ Wiederherstellen</label></div></div>`;
+  if (statsTab === 'training') { body.innerHTML = renderTrainingStats(all) + dataCard; return; }
   if (statsTab === 'history') {
     const hist = LS.get(KEY.history, []);
     body.innerHTML = hist.length ? `<div class="stat-card">${hist.map((h) => `
       <div class="hist"><div class="strong">${esc(h.label)} · ${new Date(h.date).toLocaleDateString('de-DE')} ${new Date(h.date).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}</div>
-      <div class="small">${h.players.map((n, i) => `${i === h.winner ? '🏆 ' : ''}${esc(n)} (${h.legsWon[i]}${h.summary && h.summary[i] ? ' · ' + (h.type === 'x01' ? 'Ø ' + fmt(h.summary[i].avg) : 'MPR ' + fmt(h.summary[i].mpr, 2)) : ''})`).join(' · ')}</div></div>`).join('')}</div>`
+      <div class="small">${h.players.map((n, i) => `${i === h.winner ? '🏆 ' : ''}${esc(n)} (${[isTraining(h.type) ? '' : h.legsWon[i] + ' Legs', h.summary && h.summary[i] ? histVal(h, i) : ''].filter(Boolean).join(' · ')})`).join(' · ')}</div></div>`).join('')}</div>`
       : '<div class="empty">Noch keine Spiele beendet.</div>';
+    body.innerHTML += dataCard;
     return;
   }
   const names = Object.keys(all).filter((n) => all[n][statsTab]);
-  if (!names.length) { body.innerHTML = '<div class="empty">Noch keine Daten. Beende ein Spiel, um Statistiken zu sammeln.</div>'; return; }
+  if (!names.length) { body.innerHTML = '<div class="empty">Noch keine Daten. Beende ein Spiel, um Statistiken zu sammeln.</div>' + dataCard; return; }
   if (statsTab === 'x01') {
     names.sort((a, b) => avgOf(all[b].x01) - avgOf(all[a].x01));
-    body.innerHTML = names.map((n) => {
+    body.innerHTML = Charts.forType('x01') + names.map((n) => {
       const s = all[n].x01;
       return `<div class="stat-card"><h3>${esc(n)} <span class="muted">${s.wins}/${s.games} Siege · ${s.legsWon}/${s.legs} Legs</span></h3>
         <div class="stat-grid">
@@ -790,18 +823,82 @@ function renderStats() {
           ${st('180', s.n180)}${st('140+', s.n140)}${st('100+', s.n100)}
           ${st('60+', s.n60)}${st('Darts', s.darts)}${st('Überworfen', s.busts)}
         </div></div>`;
-    }).join('') + '<div class="note">Doppelquote = getroffene / geworfene Pfeile auf ein Finish-Doppel (nur bei Pfeil-für-Pfeil-Eingabe erfasst). First 9 = Schnitt der ersten drei Aufnahmen je Leg.</div>';
+    }).join('') + '<div class="note">Doppelquote = getroffene / geworfene Pfeile auf ein Finish-Doppel (nur bei Pfeil-für-Pfeil-Eingabe erfasst). First 9 = Schnitt der ersten drei Aufnahmen je Leg.</div>' + dataCard;
   } else {
     names.sort((a, b) => mprOf(all[b].cricket) - mprOf(all[a].cricket));
-    body.innerHTML = names.map((n) => {
+    body.innerHTML = Charts.forType('cricket') + names.map((n) => {
       const s = all[n].cricket;
       return `<div class="stat-card"><h3>${esc(n)} <span class="muted">${s.wins}/${s.games} Siege · ${s.legsWon}/${s.legs} Legs</span></h3>
         <div class="stat-grid">
           ${st('MPR', fmt(mprOf(s), 2))}${st('Marks', s.marks)}${st('Runden', s.rounds)}
           ${st('Beste Runde', s.best + ' M')}${st('5+ Marks', s.n5)}${st('Siegquote', s.games ? Math.round((s.wins / s.games) * 100) + '%' : '–')}
         </div></div>`;
-    }).join('') + '<div class="note">MPR = Marks pro Runde (3 Pfeile).</div>';
+    }).join('') + '<div class="note">MPR = Marks pro Runde (3 Pfeile).</div>' + dataCard;
   }
+}
+/* =========================================================
+   Datensicherung (Export / Import)
+   ========================================================= */
+function exportData() {
+  const data = {
+    app: 'dart-scorer', format: 1, version: APP_VERSION, exported: new Date().toISOString(),
+    stats: LS.get(KEY.stats, {}), history: LS.get(KEY.history, []), known: LS.get(KEY.known, []),
+  };
+  const json = JSON.stringify(data, null, 1);
+  const d = new Date();
+  const name = `dart-scorer-sicherung-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+  const blob = new Blob([json], { type: 'application/json' });
+  const download = () => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('Sicherung gespeichert', 'good');
+  };
+  let file = null;
+  try { file = new File([blob], name, { type: 'application/json' }); } catch { /* alte Browser */ }
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    // iPhone: Teilen-Menü → „In Dateien sichern“, AirDrop, Mail …
+    navigator.share({ files: [file], title: 'Dart Scorer Sicherung' })
+      .then(() => toast('Sicherung übergeben', 'good'))
+      .catch((err) => { if (!err || err.name !== 'AbortError') download(); });
+  } else download();
+}
+
+function importData(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onerror = () => toast('Datei konnte nicht gelesen werden', 'bust', 2200);
+  reader.onload = () => {
+    let data;
+    try { data = JSON.parse(reader.result); } catch { toast('Keine gültige Sicherungsdatei', 'bust', 2200); return; }
+    if (!data || data.app !== 'dart-scorer' || typeof data.stats !== 'object' || !Array.isArray(data.history)) {
+      toast('Keine Dart-Scorer-Sicherung', 'bust', 2200); return;
+    }
+    const nP = Object.keys(data.stats).length, nG = data.history.length;
+    const when = data.exported ? new Date(data.exported).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'unbekannt';
+    openModal(`<h2>Sicherung wiederherstellen?</h2>
+      <p>Gesichert am ${esc(when)}: ${nP} Spieler, ${nG} Spiele im Verlauf.<br><b>Die aktuelle Statistik und der Verlauf auf diesem Gerät werden ersetzt.</b></p>
+      <div class="btns row"><button class="btn" data-x="no">Abbrechen</button><button class="btn primary" data-x="yes">Wiederherstellen</button></div>`);
+    $$('#modal-sheet [data-x]').forEach((bb) => (bb.onclick = () => {
+      closeModal();
+      if (bb.dataset.x !== 'yes') return;
+      LS.set(KEY.stats, data.stats);
+      LS.set(KEY.history, data.history.slice(0, 100));
+      if (Array.isArray(data.known)) LS.set(KEY.known, [...new Set([...data.known, ...LS.get(KEY.known, [])])].slice(0, 30));
+      renderStats(); renderHome();
+      toast('Sicherung wiederhergestellt', 'good', 2000);
+    }));
+  };
+  reader.readAsText(file);
+}
+
+function histVal(h, i) {
+  const v = h.summary[i];
+  if (h.type === 'x01') return 'Ø ' + fmt(v.avg);
+  if (h.type === 'cricket') return 'MPR ' + fmt(v.mpr, 2);
+  if (h.type === 'atc') return v.darts ? v.darts + ' Darts' : 'nicht beendet';
+  return v.pts + ' Pkt';
 }
 const st = (l, v) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
 const avgOf = (s) => (s && s.darts ? (s.points / s.darts) * 3 : 0);
@@ -811,12 +908,15 @@ const mprOf = (s) => (s && s.rounds ? s.marks / s.rounds : 0);
    Events
    ========================================================= */
 document.addEventListener('click', (e) => {
-  if (e.target.closest && e.target.closest('#keypad') && Date.now() - lastPointerFire < 800) return; // schon per pointerup erledigt
+  // Nachlaufenden Klick nach pointerup unterdrücken – auch wenn er schon auf einem neuen Bildschirm landet („Geisterklick“)
+  if (lastDown <= lastPointerFire && performance.now() - lastPointerFire < 800 && Math.abs(e.clientX - lastPointerX) < 40 && Math.abs(e.clientY - lastPointerY) < 40) { e.preventDefault(); e.stopPropagation(); return; }
   try { onClick(e); } catch (err) { reportError(err); try { if (game && $('#screen-game').classList.contains('active')) renderGame(); } catch { /* egal */ } }
-});
+}, true); // Capture-Phase: greift vor Dialog-Buttons, Schaltern und Labels
 /* Tastatur: auslösen beim Loslassen (pointerup) – unabhängig vom iOS-Klick */
-let downBtn = null, lastPointerFire = 0;
+let downBtn = null, lastPointerFire = 0, lastPointerX = -999, lastPointerY = -999;
+let lastDown = 0; // Zeitpunkt der letzten echten Berührung
 document.addEventListener('pointerdown', (e) => {
+  lastDown = performance.now();
   const b = e.target.closest('#keypad button');
   downBtn = b || null;
   if (b) b.classList.add('flash');
@@ -828,7 +928,7 @@ document.addEventListener('pointerup', (e) => {
   b.classList.remove('flash');
   const r = b.getBoundingClientRect();
   if (e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8) return; // weggewischt
-  lastPointerFire = Date.now();
+  lastPointerFire = performance.now(); lastPointerX = e.clientX; lastPointerY = e.clientY;
   try { onClick({ target: b }); } catch (err) { reportError(err); try { renderGame(); } catch { /* egal */ } }
 });
 
@@ -838,6 +938,7 @@ function onClick(e) {
   if (b.dataset.game) { settings.game = b.dataset.game; saveSettings(); renderHome(); return; }
   if (b.dataset.input) { settings.inputMode = b.dataset.input; saveSettings(); renderHome(); return; }
   if (b.dataset.stats) { statsTab = b.dataset.stats; renderStats(); return; }
+  if (b.dataset.rounds) { settings.shanghaiRounds = Number(b.dataset.rounds); saveSettings(); renderHome(); return; }
   const a = b.dataset.action;
   if (!a) return;
   const i = Number(b.dataset.i);
@@ -871,7 +972,9 @@ function onClick(e) {
       if (game.type === 'cricket') crDart(v, m); else x01Dart(v, m);
       break;
     }
-    case 'end-turn': crEndTurnEarly(); break;
+    case 'tdart': flash = null; tDart(Number(b.dataset.m)); break;
+    case 'end-turn': flash = null; crEndTurnEarly(); break;
+    case 'export': exportData(); break;
     case 'switch-input': switchInput(); break;
     case 'num': if (totalBuf.length < 3) { totalBuf = (totalBuf + b.dataset.n).replace(/^0+(?=\d)/, ''); renderGame(); } break;
     case 'backspace': totalBuf = totalBuf.slice(0, -1); renderGame(); break;
@@ -901,6 +1004,8 @@ document.addEventListener('change', (e) => {
   if (id === 'opt-dout') settings.doubleOut = e.target.checked;
   else if (id === 'opt-din') settings.doubleIn = e.target.checked;
   else if (id === 'opt-cut') settings.cutThroat = e.target.checked;
+  else if (id === 'opt-atcskip') settings.atcSkip = e.target.checked;
+  else if (id === 'import-file') { importData(e.target.files && e.target.files[0]); e.target.value = ''; return; }
   else return;
   saveSettings();
 });
