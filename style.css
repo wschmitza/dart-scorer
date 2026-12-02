@@ -231,9 +231,9 @@ input { font: inherit; -webkit-user-select: text; user-select: text; }
 .toast {
   position: fixed; left: 50%; top: 38%; transform: translate(-50%, -20px); box-shadow: 0 6px 24px rgba(0,0,0,.35);
   background: var(--fg); color: var(--bg); padding: 10px 18px; border-radius: 30px; font-weight: 800; font-size: 18px;
-  opacity: 0; pointer-events: none; transition: .2s; z-index: 60; white-space: nowrap;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s, transform .2s, visibility 0s .2s; z-index: 60; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
 }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity .2s, transform .2s; }
 .toast.bust { background: var(--red); color: #fff; }
 .toast.good { background: var(--accent); color: var(--accent-fg); }
 
@@ -255,3 +255,11 @@ input { font: inherit; -webkit-user-select: text; user-select: text; }
 .note { font-size: 12px; color: var(--muted); margin: 6px 2px 12px; }
 .menu-list { display: grid; gap: 8px; }
 .menu-list .btn { text-align: left; padding: 16px; font-size: 17px; }
+
+/* ===== Fehleranzeige ===== */
+.errbox {
+  position: fixed; left: 8px; right: 8px; top: calc(8px + env(safe-area-inset-top)); z-index: 100;
+  background: #b91c1c; color: #fff; padding: 12px 14px; border-radius: 12px; font-size: 14px; font-weight: 600;
+  -webkit-user-select: text; user-select: text; word-break: break-word;
+}
+.version { text-align: center; font-size: 12px; color: var(--muted); margin-top: 6px; }

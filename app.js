@@ -23,6 +23,25 @@ const DEFAULTS = {
 let settings = Object.assign({}, DEFAULTS, LS.get(KEY.settings, {}));
 const saveSettings = () => LS.set(KEY.settings, settings);
 
+const APP_VERSION = '1.1';
+
+/* ---------- Fehleranzeige (sichtbar auf dem Gerät) ---------- */
+function reportError(err, where) {
+  const msg = (err && (err.message || err.reason && err.reason.message)) || String(err);
+  const loc = err && err.filename ? ` (${err.filename.split('/').pop()}:${err.lineno})` : err && err.stack ? ' · ' + String(err.stack).split('\n').slice(0, 2).join(' | ') : '';
+  let box = document.getElementById('errbox');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'errbox';
+    box.className = 'errbox';
+    box.addEventListener('click', () => box.remove());
+    document.body.appendChild(box);
+  }
+  box.textContent = `Fehler (v${APP_VERSION}${where ? ', ' + where : ''}): ${msg}${loc} – Antippen zum Schließen. Bitte Screenshot an den Entwickler.`;
+}
+window.addEventListener('error', (e) => reportError(e.error || e, 'global'));
+window.addEventListener('unhandledrejection', (e) => reportError(e.reason || e, 'promise'));
+
 /* =========================================================
    Checkout-Rechner
    ========================================================= */
@@ -417,10 +436,15 @@ function applyTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 let wakeLock = null;
-async function requestWakeLock() {
-  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); } } catch { /* egal */ }
+function requestWakeLock() {
+  try {
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    navigator.wakeLock.request('screen').then((l) => { wakeLock = l; l.addEventListener('release', () => (wakeLock = null)); }).catch(() => {});
+  } catch { /* nicht unterstützt */ }
 }
-function releaseWakeLock() { if (wakeLock) { wakeLock.release(); wakeLock = null; } }
+function releaseWakeLock() {
+  try { if (wakeLock) { const l = wakeLock; wakeLock = null; l.release().catch(() => {}); } } catch { /* egal */ }
+}
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('#screen-game').classList.contains('active')) requestWakeLock(); });
 
 /* =========================================================
@@ -461,6 +485,7 @@ function renderHome() {
     $('#resume-text').textContent = `${gameLabel()} · ${game.players.join(', ')}`;
   } else rb.classList.add('hidden');
   applyTheme();
+  $('#app-version').textContent = 'Version ' + APP_VERSION;
 }
 
 /* =========================================================
@@ -770,6 +795,9 @@ const mprOf = (s) => (s && s.rounds ? s.marks / s.rounds : 0);
    Events
    ========================================================= */
 document.addEventListener('click', (e) => {
+  try { onClick(e); } catch (err) { reportError(err); try { if (game && $('#screen-game').classList.contains('active')) renderGame(); } catch { /* egal */ } }
+});
+function onClick(e) {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.game) { settings.game = b.dataset.game; saveSettings(); renderHome(); return; }
@@ -827,7 +855,7 @@ document.addEventListener('click', (e) => {
     case 'rematch': rematch(); break;
     case 'show-winner': showWinner(); break;
   }
-});
+}
 
 document.addEventListener('input', (e) => {
   if (e.target.dataset.pi !== undefined) { settings.players[Number(e.target.dataset.pi)] = e.target.value; saveSettings(); }
