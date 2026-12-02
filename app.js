@@ -23,7 +23,7 @@ const DEFAULTS = {
 let settings = Object.assign({}, DEFAULTS, LS.get(KEY.settings, {}));
 const saveSettings = () => LS.set(KEY.settings, settings);
 
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 
 /* ---------- Fehleranzeige (sichtbar auf dem Gerät) ---------- */
 function reportError(err, where) {
@@ -410,7 +410,16 @@ function show(id) {
 }
 
 let toastTimer;
+let flash = null; // Meldung im Spielbildschirm (inline, kein Overlay)
+function renderTurnbar() { if (!game) return; if (game.type === 'x01') renderX01Turn(); else renderCrTurn(); }
 function toast(msg, kind = '', ms = 1400) {
+  if (game && $('#screen-game').classList.contains('active')) {
+    const f = (flash = { msg, kind });
+    renderTurnbar();
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (flash === f) { flash = null; renderTurnbar(); } }, ms);
+    return;
+  }
   const t = $('#toast');
   t.textContent = msg;
   t.className = 'toast show ' + kind;
@@ -526,7 +535,7 @@ function renderX01Board() {
 
 function renderX01Turn() {
   const c = game.cur;
-  if (!c) { $('#turnbar').innerHTML = ''; return; }
+  if (!c) { $('#turnbar').innerHTML = flash ? flashHtml() : ''; return; }
   const rem = remaining(c.p, true);
   const dartMode = game.inputMode === 'dart';
   let html = '';
@@ -542,7 +551,9 @@ function renderX01Turn() {
   const opened = c.opened;
   let co = null;
   if (opened && rem <= 170) co = Checkout.best(rem, left, game.dout);
-  if (co) {
+  if (flash) {
+    html += flashHtml();
+  } else if (co) {
     html += `<div class="checkout has"><span class="co-label">Checkout</span>${co.map((d) => `<span class="co-dart">${d}</span>`).join('')}</div>`;
   } else {
     let msg = '';
@@ -599,6 +610,8 @@ function finishedPad() {
   </div>`;
 }
 
+function flashHtml() { return `<div class="checkout flash ${flash.kind}">${esc(flash.msg)}</div>`; }
+
 /* ----- Cricket ----- */
 const MARK = ['', '/', '✕', 'Ⓧ'];
 function renderCrBoard() {
@@ -617,7 +630,7 @@ function renderCrBoard() {
 }
 function renderCrTurn() {
   const c = game.cur;
-  if (!c) { $('#turnbar').innerHTML = ''; return; }
+  if (!c || flash) { $('#turnbar').innerHTML = flash ? flashHtml() : ''; return; }
   const slots = [0, 1, 2].map((i) => {
     const d = c.darts[i];
     return d ? `<div class="dart-slot">${d.v ? dartLabel(d.v, d.m) : '–'}</div>` : `<div class="dart-slot ds-empty">${i + 1}.</div>`;
@@ -795,8 +808,27 @@ const mprOf = (s) => (s && s.rounds ? s.marks / s.rounds : 0);
    Events
    ========================================================= */
 document.addEventListener('click', (e) => {
+  if (e.target.closest && e.target.closest('#keypad') && Date.now() - lastPointerFire < 800) return; // schon per pointerup erledigt
   try { onClick(e); } catch (err) { reportError(err); try { if (game && $('#screen-game').classList.contains('active')) renderGame(); } catch { /* egal */ } }
 });
+/* Tastatur: auslösen beim Loslassen (pointerup) – unabhängig vom iOS-Klick */
+let downBtn = null, lastPointerFire = 0;
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('#keypad button');
+  downBtn = b || null;
+  if (b) b.classList.add('flash');
+}, { passive: true });
+document.addEventListener('pointercancel', () => { if (downBtn) downBtn.classList.remove('flash'); downBtn = null; });
+document.addEventListener('pointerup', (e) => {
+  const b = downBtn; downBtn = null;
+  if (!b) return;
+  b.classList.remove('flash');
+  const r = b.getBoundingClientRect();
+  if (e.clientX < r.left - 8 || e.clientX > r.right + 8 || e.clientY < r.top - 8 || e.clientY > r.bottom + 8) return; // weggewischt
+  lastPointerFire = Date.now();
+  try { onClick({ target: b }); } catch (err) { reportError(err); try { renderGame(); } catch { /* egal */ } }
+});
+
 function onClick(e) {
   const b = e.target.closest('button');
   if (!b) return;
@@ -828,6 +860,7 @@ function onClick(e) {
     case 'undo': undo(); break;
     case 'mod': { const m = Number(b.dataset.m); mod = mod === m ? 1 : m; renderGame(); break; }
     case 'dart': {
+      flash = null;
       const v = Number(b.dataset.v);
       let m = b.dataset.force ? Number(b.dataset.force) : v === 0 ? 1 : mod;
       if (v === 25 && m === 3) break;

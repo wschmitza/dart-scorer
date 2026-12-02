@@ -1,5 +1,5 @@
 // Service Worker – Offline-Cache. Version bei jeder Änderung erhöhen.
-const CACHE = 'dart-scorer-v2';
+const CACHE = 'dart-scorer-v3';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
